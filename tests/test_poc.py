@@ -334,6 +334,13 @@ class ExternalFootprintTests(unittest.TestCase):
         result = {"url": "https://vexter.no/selskap/aksla-as/923304290", "title": "AKSLA AS", "snippet": "923304290", "rank": 1}
         self.assertFalse(score_search_candidate(profile, result)["publishable_candidate"])
 
+    def test_brand_domain_exact_company_result_is_only_crawl_candidate(self):
+        profile = {"name": "Norsk Fiskeeksport AS", "organisation_number": "923609016", "municipality": "NOTODDEN"}
+        result = {"url": "https://nfe.example/", "title": "Norsk Fiskeeksport AS official website", "snippet": "Organisation number 923609016", "rank": 1, "provider": "fixture"}
+        assessment = score_search_candidate(profile, result)
+        self.assertTrue(assessment["publishable_candidate"])
+        self.assertEqual(assessment["status"], "accepted_for_crawl")
+
     def test_annual_workforce_parser_does_not_treat_norwegian_o_as_zero(self):
         heading = "Note 2 - Lonnskostnader, antall ansatte og lan til ansatte"
         self.assertEqual(extract_candidate(heading), (None, None, "no_employee_phrase", None))
