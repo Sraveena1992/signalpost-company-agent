@@ -90,10 +90,12 @@ def score_search_candidate(profile: dict[str, Any], result: dict[str, Any]) -> d
         score += 0.1
         reasons.append("registry municipality appears in result snippet")
     score = min(score, 1.0)
-    # Registry/directory pages routinely reproduce both the legal name and org
-    # number. A candidate must therefore also have the distinctive company name
-    # in its hostname before it is worth crawling as a company-owned website.
-    publishable_candidate = score >= 0.75 and name_in_host and (org_match or all_name_tokens_in_title)
+    # Search results are untrusted candidates, not publishable facts. Requiring
+    # the legal name in the hostname suppresses legitimate brand domains and
+    # short domains. Use strong exact-name/org-number evidence to decide whether
+    # a bounded crawl is worth attempting; the fetched homepage must still pass
+    # the independent identity gate before any website is published.
+    publishable_candidate = score >= 0.75 and (org_match or all_name_tokens_in_title)
     return {
         "status": "accepted_for_crawl" if publishable_candidate else "review" if score >= 0.6 else "rejected",
         "score": score,
