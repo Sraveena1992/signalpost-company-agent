@@ -60,7 +60,7 @@ def search(profile, api_key):
     ]
 
 
-def discover(profile, api_key):
+def discover(profile, api_key, *, include_registry_email=True):
     query = build_company_search_query(profile)
     results = search(profile, api_key)
     candidate_audit = []
@@ -87,7 +87,7 @@ def discover(profile, api_key):
     # An email domain copied from the official Brønnøysund record is a strong
     # discovery lead, but never ownership proof. Crawl it first and publish
     # only if the fetched homepage independently identifies the exact entity.
-    email_lead = registry_email_domain_candidate(profile)
+    email_lead = registry_email_domain_candidate(profile) if include_registry_email else None
     if email_lead:
         assessed = score_search_candidate(profile, email_lead)
         assessed.update({
