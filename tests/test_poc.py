@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 
 from norway_company_agent.evidence import evidence  # noqa: E402
 from norway_company_agent.crawl_events import extract_page_event, merge_profile_events, missing_seed_error_events  # noqa: E402
-from norway_company_agent.discovery import build_company_search_query, choose_search_candidate, parse_brave_web_results, score_search_candidate  # noqa: E402
+from norway_company_agent.discovery import build_company_search_query, choose_search_candidate, parse_brave_web_results, registry_email_domain_candidate, score_search_candidate  # noqa: E402
 from norway_company_agent.official import _reserve_history_slot, accounting_obligation_assessment, normalize_entity, normalize_financial_history, normalize_financials, normalize_roles  # noqa: E402
 from norway_company_agent.operations import domain_request_summary, latency_summary, percentile  # noqa: E402
 from norway_company_agent.sampling import deterministic_extension_sample, deterministic_financial_filer_sample, deterministic_website_audit_sample, financial_filer_eligible, normalize_row, stratum  # noqa: E402
@@ -140,6 +140,155 @@ class EvidenceTests(unittest.TestCase):
         record = evidence("history", "not_fetched", "official", "https://example.test", note="No filing flag in snapshot")
         self.assertEqual(record["status"], "not_fetched")
         self.assertNotEqual(record["status"], "not_applicable")
+
+
+class RegistryEmailWebsiteTests(unittest.TestCase):
+    def test_default_batch_can_verify_registry_email_domain_without_tavily(self):
+        from scripts import run_competition_batch
+
+        profile = {
+            "name": "FJELLGLØD HOLDING AS",
+            "organisation_number": "935095190",
+            "email": "post@fjordglod.no",
+        }
+        website = {
+            "status": "available",
+            "source_url": "https://fjordglod.no/",
+            "value": {"title": "FJELLGLØD HOLDING AS"},
+        }
+        with patch.object(run_competition_batch, "fetch_website", return_value=(
+            website, {"requests": 2, "bytes": 120, "latencies_ms": [4]}
+        )) as fetch_mock, patch.object(run_competition_batch, "apply_website_identity_gate", return_value={
+            "website": website,
+            "assessment": {"publishable": True, "score": 0.95, "reasons": ["exact legal name"]},
+        }):
+            verified, discovery, metrics = run_competition_batch.discover_registry_email_website(profile)
+
+        fetch_mock.assert_called_once_with("https://fjordglod.no/")
+        self.assertEqual(verified, website)
+        self.assertEqual(discovery["status"], "available")
+        self.assertEqual(discovery["value"]["candidate_type"], "registry_email_domain")
+        self.assertEqual(metrics["requests"], 2)
+
+    def test_registry_email_domain_lead_is_not_published_when_identity_gate_fails(self):
+        from scripts import run_competition_batch
+
+        profile = {
+            "name": "FJELLGLØD HOLDING AS",
+            "organisation_number": "935095190",
+            "email": "post@fjordglod.no",
+        }
+        website = {"status": "available", "source_url": "https://fjordglod.no/", "value": {"title": "Unrelated parent"}}
+        with patch.object(run_competition_batch, "fetch_website", return_value=(website, {"requests": 2, "bytes": 120, "latencies_ms": [4]})), \
+             patch.object(run_competition_batch, "apply_website_identity_gate", return_value={
+                 "website": website,
+                 "assessment": {"publishable": False, "score": 0.3, "reasons": ["related entity"]},
+             }):
+            verified, discovery, _ = run_competition_batch.discover_registry_email_website(profile)
+
+        self.assertIsNone(verified)
+        self.assertEqual(discovery["status"], "not_found")
+        self.assertIn("did not pass exact-entity", discovery["note"])
+
+
+class WebsiteDiscoveryRecallTests(unittest.TestCase):
+    def test_name_evidence_can_enter_bounded_crawl_without_becoming_publishable(self):
+        profile = {
+            "name": "Norsk Fiskeeksport AS",
+            "organisation_number": "923609016",
+            "municipality": "NOTODDEN",
+        }
+        result = {
+            "url": "https://nfe.example/",
+            "title": "Company homepage",
+            "snippet": "Norsk Fiskeeksport",
+            "rank": 1,
+        }
+        assessment = score_search_candidate(profile, result)
+        self.assertFalse(assessment["publishable_candidate"])
+        self.assertTrue(assessment["crawl_candidate"])
+        self.assertEqual(assessment["status"], "accepted_for_crawl")
+
+    def test_discover_keeps_all_search_results_and_crawls_only_eligible_candidates(self):
+        from scripts import run_tavily_discovery
+
+        profile = {
+            "name": "Norsk Fiskeeksport AS",
+            "organisation_number": "923609016",
+            "municipality": "NOTODDEN",
+        }
+        results = [
+            {
+                "url": "https://nfe.example/news/article",
+                "title": "Company homepage",
+                "snippet": "Norsk Fiskeeksport",
+                "rank": 1,
+                "provider": "fixture",
+            },
+            {
+                "url": "https://unrelated.example/",
+                "title": "Unrelated service",
+                "snippet": "Nothing relevant here",
+                "rank": 2,
+                "provider": "fixture",
+            },
+        ]
+        website = {
+            "status": "available",
+            "source_url": "https://nfe.example/",
+            "value": {"title": "Company homepage"},
+        }
+        with patch.object(run_tavily_discovery, "search", return_value=results), \
+             patch.object(run_tavily_discovery, "fetch_website", return_value=(website, {"requests": 2, "bytes": 100, "latencies_ms": [1]})) as fetch_mock, \
+             patch.object(run_tavily_discovery, "apply_website_identity_gate", return_value={
+                 "website": website,
+                 "assessment": {"publishable": False, "reasons": ["insufficient exact-entity evidence"]},
+             }):
+            output = run_tavily_discovery.discover(profile, "test-key")
+
+        self.assertEqual(fetch_mock.call_args.args[0], "https://nfe.example/")
+        self.assertEqual(output["candidate_audit"][0]["homepage_url"], "https://nfe.example/")
+        self.assertEqual(output["search_results"], 2)
+        self.assertEqual(len(output["candidate_audit"]), 2)
+        self.assertEqual(len(output["attempts"]), 1)
+        self.assertFalse(output["attempts"][0]["verified"])
+        self.assertFalse(output["candidate_audit"][0]["publishable_candidate"])
+        self.assertTrue(output["candidate_audit"][0]["crawl_candidate"])
+
+
+    def test_registry_email_domain_is_a_crawl_lead_not_identity_proof(self):
+        candidate = registry_email_domain_candidate({"email": "post@fjordglod.no"})
+        self.assertEqual(candidate["url"], "https://fjordglod.no/")
+        self.assertEqual(candidate["provider"], "official_registry_email_domain")
+        self.assertIsNone(registry_email_domain_candidate({"email": "company@gmail.com"}))
+        self.assertIsNone(registry_email_domain_candidate({"email": "not-an-email"}))
+
+    def test_discover_tries_official_registry_email_domain_before_search_results(self):
+        from scripts import run_tavily_discovery
+
+        profile = {
+            "name": "FJELLGLØD HOLDING AS",
+            "organisation_number": "935095190",
+            "municipality": "OSLO",
+            "email": "post@fjordglod.no",
+        }
+        website = {
+            "status": "available",
+            "source_url": "https://fjordglod.no/",
+            "value": {"title": "Fjordglød"},
+        }
+        with patch.object(run_tavily_discovery, "search", return_value=[]), \
+             patch.object(run_tavily_discovery, "fetch_website", return_value=(website, {"requests": 2, "bytes": 100, "latencies_ms": [1]})) as fetch_mock, \
+             patch.object(run_tavily_discovery, "apply_website_identity_gate", return_value={
+                 "website": website,
+                 "assessment": {"publishable": False, "reasons": ["related or uncertain entity"]},
+             }):
+            output = run_tavily_discovery.discover(profile, "test-key")
+
+        self.assertEqual(fetch_mock.call_args.args[0], "https://fjordglod.no/")
+        self.assertEqual(output["candidate_audit"][0]["candidate_type"], "registry_email_domain")
+        self.assertFalse(output["candidate_audit"][0]["publishable_candidate"])
+        self.assertEqual(output["attempts"][0]["verified"], False)
 
 
 class ExternalFootprintTests(unittest.TestCase):
@@ -333,6 +482,13 @@ class ExternalFootprintTests(unittest.TestCase):
         profile = {"name": "AKSLA AS", "organisation_number": "923304290", "municipality": "ÅLESUND"}
         result = {"url": "https://vexter.no/selskap/aksla-as/923304290", "title": "AKSLA AS", "snippet": "923304290", "rank": 1}
         self.assertFalse(score_search_candidate(profile, result)["publishable_candidate"])
+
+    def test_brand_domain_exact_company_result_is_only_crawl_candidate(self):
+        profile = {"name": "Norsk Fiskeeksport AS", "organisation_number": "923609016", "municipality": "NOTODDEN"}
+        result = {"url": "https://nfe.example/", "title": "Norsk Fiskeeksport AS official website", "snippet": "Organisation number 923609016", "rank": 1, "provider": "fixture"}
+        assessment = score_search_candidate(profile, result)
+        self.assertTrue(assessment["publishable_candidate"])
+        self.assertEqual(assessment["status"], "accepted_for_crawl")
 
     def test_annual_workforce_parser_does_not_treat_norwegian_o_as_zero(self):
         heading = "Note 2 - Lonnskostnader, antall ansatte og lan til ansatte"
@@ -1161,7 +1317,12 @@ class DiscoveryTests(unittest.TestCase):
 
     def test_directory_and_social_results_are_not_company_site_candidates(self):
         profile = {"organisation_number": "923609016", "name": "Example Norge AS", "municipality": "OSLO"}
-        for url in ("https://proff.no/selskap/example", "https://linkedin.com/company/example"):
+        for url in (
+            "https://proff.no/selskap/example",
+            "https://linkedin.com/company/example",
+            "https://virksomhet.brreg.no/oppslag/enheter/923609016",
+            "https://kredittverdi.no/foretak/923609016_example_as",
+        ):
             with self.subTest(url=url):
                 self.assertEqual(score_search_candidate(profile, {"url": url, "title": "Example Norge AS"})["status"], "rejected")
 

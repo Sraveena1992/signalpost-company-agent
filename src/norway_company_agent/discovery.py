@@ -11,6 +11,7 @@ from .website import normalize_homepage
 BLOCKED_DISCOVERY_HOSTS = {
     "proff.no", "purehelp.no", "1881.no", "gulesider.no", "firmalisten.no", "companywall.no",
     "firmadatabasen.no", "sokfirma.no", "yra.no", "northdata.com", "nor47business.com",
+    "virksomhet.brreg.no", "brreg.no", "kredittverdi.no",
     "linkedin.com", "facebook.com", "instagram.com", "x.com", "twitter.com", "youtube.com", "tiktok.com",
 }
 GENERIC_NAME_TOKENS = {"as", "asa", "ans", "da", "enk", "sa", "nuf", "company", "norge", "norway", "gruppen", "group"}
@@ -24,6 +25,41 @@ def build_company_search_query(profile: dict[str, Any]) -> str:
         raise ValueError("Company discovery requires a legal name and organisation number")
     location = f" {municipality}" if municipality else ""
     return f'"{name}" {org}{location}'
+
+
+FREE_EMAIL_DOMAINS = {
+    "gmail.com", "googlemail.com", "yahoo.com", "yahoo.no", "hotmail.com",
+    "hotmail.no", "outlook.com", "outlook.no", "live.com", "icloud.com",
+    "me.com", "aol.com", "protonmail.com", "proton.me", "gmx.com", "mail.com",
+}
+
+
+def registry_email_domain_candidate(profile: dict[str, Any]) -> dict[str, Any] | None:
+    """Return a homepage lead from an official registry-listed company email.
+
+    This is a discovery lead only. The fetched homepage must still pass the
+    independent exact-entity identity gate before it can be published.
+    """
+    raw = str(profile.get("email") or profile.get("epostadresse") or "").strip()
+    match = re.fullmatch(r"[^@\s]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})", raw)
+    if not match:
+        return None
+    host = match.group(1).casefold().strip(".")
+    labels = host.split(".")
+    if (
+        host in FREE_EMAIL_DOMAINS
+        or any(not label or len(label) > 63 or label.startswith("-") or label.endswith("-") for label in labels)
+        or len(host) > 253
+    ):
+        return None
+    return {
+        "url": f"https://{host}/",
+        "title": "Official registry-listed company email domain",
+        "snippet": "Domain derived from the company's email address in the official registry; this is a crawl lead, not proof of website ownership.",
+        "rank": 0,
+        "provider": "official_registry_email_domain",
+        "query": "official registry email domain",
+    }
 
 
 def parse_brave_web_results(payload: dict[str, Any], *, query: str) -> list[dict[str, Any]]:
@@ -54,6 +90,10 @@ def score_search_candidate(profile: dict[str, Any], result: dict[str, Any]) -> d
     if not normalized:
         return {"status": "rejected", "score": 0.0, "publishable_candidate": False, "reasons": ["invalid HTTP(S) candidate URL"]}
     host = (urllib.parse.urlparse(normalized).hostname or "").casefold().removeprefix("www.")
+    path = urllib.parse.urlparse(normalized).path.casefold()
+    directory_path_markers = ("/selskap/", "/company/", "/companies/", "/bedrift/", "/orgnr/", "/organisation/")
+    if any(marker in path for marker in directory_path_markers):
+        return {"status": "rejected", "score": 0.0, "publishable_candidate": False, "url": normalized, "host": host, "reasons": ["company-directory path is not an official company homepage candidate"]}
     if any(host == blocked or host.endswith("." + blocked) for blocked in BLOCKED_DISCOVERY_HOSTS):
         return {"status": "rejected", "score": 0.0, "publishable_candidate": False, "url": normalized, "host": host, "reasons": ["directory, aggregator, or social host is not a company website candidate"]}
 
@@ -90,14 +130,20 @@ def score_search_candidate(profile: dict[str, Any], result: dict[str, Any]) -> d
         score += 0.1
         reasons.append("registry municipality appears in result snippet")
     score = min(score, 1.0)
-    # Registry/directory pages routinely reproduce both the legal name and org
-    # number. A candidate must therefore also have the distinctive company name
-    # in its hostname before it is worth crawling as a company-owned website.
-    publishable_candidate = score >= 0.75 and name_in_host and (org_match or all_name_tokens_in_title)
+    # Search results are untrusted candidates, never publishable company facts.
+    # Separate high-confidence search evidence from bounded crawl eligibility:
+    # the former is useful for ranking; the latter maximizes recall while the
+    # fetched homepage still has to pass the independent exact-entity identity gate.
+    publishable_candidate = score >= 0.75 and (org_match or all_name_tokens_in_title)
+    crawl_candidate = bool(
+        score >= 0.25
+        and (org_match or all_name_tokens or name_in_host)
+    )
     return {
-        "status": "accepted_for_crawl" if publishable_candidate else "review" if score >= 0.6 else "rejected",
+        "status": "accepted_for_crawl" if crawl_candidate else "review" if score > 0 else "rejected",
         "score": score,
         "publishable_candidate": publishable_candidate,
+        "crawl_candidate": crawl_candidate,
         "url": normalized,
         "host": host,
         "rank": result.get("rank"),

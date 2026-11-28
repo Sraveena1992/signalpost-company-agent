@@ -12,6 +12,22 @@
 
 > Signalpost is designed to identify Norwegian companies, collect evidence from permitted sources, preserve source provenance, and produce structured outputs that can be checked and rerun.
 
+### Full 500-company evidence audit
+
+Run the read-only audit against an exact 500-profile JSONL batch:
+
+```bash
+uv run python scripts/run_full_500_evidence_audit.py \
+  --profiles artifacts/full-500/profiles-500.jsonl \
+  --output-dir out/full-500-evidence-audit
+```
+
+Optional enrichment inputs are kept separate and never overwrite the archived profiles:
+- `--nav-profiles` accepts the output of the exact-employer-org-number NAV feed pass.
+- `--google-news` accepts Google News RSS discovery output. These records remain `review_required` leads and are not treated as verified articles.
+
+The report separates verified company-owned websites, social-account ownership, dated company-site news, exact-employer active vacancies, synthesis coverage and explicit gaps. It does not invent a recall score: recall needs an independently assembled expected-facts reference for the same 500 entities. Individual social posts are a separate stream and are currently marked not collected. Browser-based UX scoring still requires human task testing.
+
 ## ✨ SIGNALPOST Web Experience — Built with JBOX
 
 > **Know the company. Verify the evidence.** Discover Norwegian companies, compare registry facts side by side, and follow the original sources.
@@ -159,6 +175,8 @@ After installing locked dependencies and placing the supplied organisation-numbe
 ```powershell
 uv run python scripts/run_competition_batch.py --organisations data/organisations.jsonl --output artifacts/terminal-results.jsonl --profiles-output artifacts/profiles.jsonl --report artifacts/run-report.json --run-id signalpost-final
 ```
+
+**Website discovery:** The default website module first tries a homepage derived from an official registry-listed company email domain when one is present; this is only a crawl lead and still must pass the exact-entity website identity gate. It does not call a paid search API. **Final-scorecard website discovery (optional paid search):** The default batch does not invoke Tavily. To search each company lacking a publishable verified website, configure `TAVILY_API_KEY` and run with `--tavily-discovery --workers 1`. The runner now treats `--tavily-max-requests 0` as no global cap; set a positive number to cap searches. Search API usage may incur charges. Do not enable uncapped discovery until the benchmark batch size and account budget are confirmed. A search result is only a candidate; publication still requires the independent website identity gate.
 
 The optional `--bulk path/to/brreg-snapshot.csv` flag seeds profiles from a frozen official registry snapshot; without it, the runner starts from the live Brønnøysund API. The input file is evaluator-owned and must not be replaced with a hard-coded company list. For the required 100-company smoke test, the repository now includes `scripts/run_100_company_smoke.py`. It downloads the official Brønnøysund entity snapshot, selects a deterministic sample of 100 active organisations with 2025 annual-account records, runs the real batch CLI, and writes terminal results, profiles, and a JSON run report. GitHub Actions workflow [`100-company-smoke-test.yml`](.github/workflows/100-company-smoke-test.yml) runs this check and uploads those files as an artifact. The sample is a local smoke test only, not Builderr's official scoring batch.
 

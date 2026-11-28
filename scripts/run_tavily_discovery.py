@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -14,6 +15,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from norway_company_agent.discovery import (
     build_company_search_query,
+    registry_email_domain_candidate,
     score_search_candidate,
 )
 from norway_company_agent.identity import apply_website_identity_gate
@@ -58,20 +60,64 @@ def search(profile, api_key):
     ]
 
 
-def discover(profile, api_key):
+def discover(profile, api_key, *, include_registry_email=True):
+    query = build_company_search_query(profile)
     results = search(profile, api_key)
-    candidates = [
-        score_search_candidate(profile, result)
-        for result in results
-    ]
+    candidate_audit = []
+    for result in results:
+        assessed = score_search_candidate(profile, result)
+        # Preserve the evidence needed to audit why a result was accepted,
+        # rejected, or sent to a bounded crawl. Snippets are length-limited.
+        parsed = urllib.parse.urlparse(assessed.get("url") or "")
+        homepage_url = (
+            urllib.parse.urlunparse((parsed.scheme, parsed.netloc, "/", "", "", ""))
+            if parsed.scheme in {"http", "https"} and parsed.netloc
+            else None
+        )
+        assessed.update({
+            "homepage_url": homepage_url,
+            "title": str(result.get("title") or "")[:500],
+            "snippet": str(result.get("snippet") or "")[:1200],
+            "rank": result.get("rank"),
+            "provider": result.get("provider"),
+            "query": result.get("query") or query,
+        })
+        candidate_audit.append(assessed)
 
-    candidates = [
-        item for item in candidates
-        if item.get("publishable_candidate")
-    ]
+    # An email domain copied from the official Brønnøysund record is a strong
+    # discovery lead, but never ownership proof. Crawl it first and publish
+    # only if the fetched homepage independently identifies the exact entity.
+    email_lead = registry_email_domain_candidate(profile) if include_registry_email else None
+    if email_lead:
+        assessed = score_search_candidate(profile, email_lead)
+        assessed.update({
+            "candidate_type": "registry_email_domain",
+            "homepage_url": email_lead["url"],
+            "title": email_lead["title"],
+            "snippet": email_lead["snippet"],
+            "rank": 0,
+            "provider": email_lead["provider"],
+            "query": email_lead["query"],
+            "crawl_candidate": True,
+            "status": "accepted_for_crawl",
+            "reasons": ["domain derived from official registry-listed email; homepage identity verification is still mandatory"],
+        })
+        candidate_audit.append(assessed)
 
+    # Keep the complete scored result set for evaluator/auditor visibility.
+    # Only non-directory, non-social HTTP(S) hosts with a minimum exact-name,
+    # hostname, or organisation-number signal enter the bounded crawl queue.
+    candidates = [
+        item for item in candidate_audit
+        if item.get("crawl_candidate") or item.get("publishable_candidate")
+    ]
     candidates.sort(
-        key=lambda item: -item.get("score", 0)
+        key=lambda item: (
+            0 if item.get("candidate_type") == "registry_email_domain" else 1,
+            -item.get("score", 0),
+            item.get("rank") if item.get("rank") is not None else 10_000,
+            item.get("url") or "",
+        )
     )
 
     attempts = []
@@ -83,8 +129,9 @@ def discover(profile, api_key):
 
     for candidate in candidates[:5]:
         try:
+            crawl_url = candidate.get("homepage_url") or candidate["url"]
             website, operations = fetch_website(
-                candidate["url"],
+                crawl_url,
                 timeout=15,
             )
             crawl_metrics["requests"] += operations.get("requests", 0)
@@ -104,16 +151,21 @@ def discover(profile, api_key):
 
             attempts.append({
                 "url": candidate["url"],
+                "crawl_url": crawl_url,
                 "verified": verified,
                 "requests": operations.get("requests", 0),
+                "identity_assessment": assessment,
             })
 
             if verified:
                 return {
                     "status": "verified",
+                    "query": query,
                     "website_url": website.get("source_url"),
                     "website_record": gated["website"],
                     "crawl_metrics": crawl_metrics,
+                    "search_results": len(results),
+                    "candidate_audit": candidate_audit,
                     "attempts": attempts,
                 }
 
@@ -122,13 +174,16 @@ def discover(profile, api_key):
                 "url": candidate["url"],
                 "verified": False,
                 "error": type(exc).__name__,
+                "error_detail": str(exc)[:240],
             })
 
     return {
         "status": "not_verified",
+        "query": query,
         "website_url": None,
         "attempts": attempts,
         "search_results": len(results),
+        "candidate_audit": candidate_audit,
         "crawl_metrics": crawl_metrics,
     }
 

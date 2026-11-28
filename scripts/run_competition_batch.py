@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from norway_company_agent.batch import attach_synthesis, profile_complete_for_modules, profiles_from_bulk, read_organisation_inputs, terminal_envelope, validate_envelopes  # noqa: E402
 from norway_company_agent.evidence import evidence, utc_now  # noqa: E402
+from norway_company_agent.discovery import registry_email_domain_candidate  # noqa: E402
 from norway_company_agent.identity import apply_website_identity_gate  # noqa: E402
 from norway_company_agent.official import accounting_obligation_assessment, fetch_official_modules  # noqa: E402
 from norway_company_agent.website import fetch_website  # noqa: E402
@@ -24,6 +25,54 @@ from scripts.extract_company_site_news import observations as site_news_observat
 from scripts.extract_company_site_jobs import observations as site_jobs_observations  # noqa: E402
 from scripts.run_tavily_discovery import discover as tavily_discover  # noqa: E402
 from scripts.run_nav_feed_500 import enrich as nav_enrich, fetch_json as nav_fetch_json  # noqa: E402
+
+
+def discover_registry_email_website(profile: dict) -> tuple[dict | None, dict | None, dict]:
+    """Try an official-registry email domain as a no-paid-search website lead."""
+    metrics = {"requests": 0, "bytes": 0, "latencies_ms": []}
+    candidate = registry_email_domain_candidate(profile)
+    if not candidate:
+        return None, None, metrics
+    registry_record = (
+        (profile.get("evidence") or {}).get("registry_live")
+        or (profile.get("evidence") or {}).get("registry")
+        or {}
+    )
+    registry_source_url = registry_record.get("source_url") or candidate["url"]
+    try:
+        website, metrics = fetch_website(candidate["url"])
+        gated = apply_website_identity_gate(profile, website)
+        assessment = gated.get("assessment") or {}
+        verified = website.get("status") == "available" and assessment.get("publishable") is True
+        discovery = evidence(
+            "website_discovery",
+            "available" if verified else "not_found",
+            "official_registry_email_domain_then_independent_crawl",
+            registry_source_url,
+            value={
+                "candidate_url": candidate["url"],
+                "candidate_type": "registry_email_domain",
+                "website_status": website.get("status"),
+                "identity_assessment": assessment,
+                "crawl_metrics": metrics,
+            },
+            note=(
+                "Official registry email domain independently verified as the exact company's website."
+                if verified
+                else "Official registry email domain was tried as a discovery lead but did not pass exact-entity website verification."
+            ),
+        )
+        return (gated["website"] if verified else None), discovery, metrics
+    except Exception as exc:
+        discovery = evidence(
+            "website_discovery",
+            "source_error",
+            "official_registry_email_domain_then_independent_crawl",
+            registry_source_url,
+            value={"candidate_url": candidate["url"], "candidate_type": "registry_email_domain"},
+            note=f"Registry email-domain crawl failed safely: {type(exc).__name__}",
+        )
+        return None, discovery, metrics
 
 
 def write_jsonl(path: Path, rows: list[dict]) -> None:
@@ -47,7 +96,7 @@ def main() -> None:
     parser.add_argument("--expected-count", type=int, help="Optional exact input count; default is the batch's actual count")
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--tavily-discovery", action="store_true", help="Enable optional Tavily website discovery")
-    parser.add_argument("--tavily-max-requests", type=int, default=1, help="Maximum Tavily searches per run")
+    parser.add_argument("--tavily-max-requests", type=int, default=0, help="Optional global Tavily search cap; 0 means search each eligible company when --tavily-discovery is enabled")
     parser.add_argument("--checkpoint-every", type=int, default=25)
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--nav-feed", action="store_true", help="Optional authorized NAV feed matching by exact employer org number")
@@ -98,8 +147,8 @@ def main() -> None:
     if args.tavily_discovery:
         if args.workers != 1:
             parser.error("--tavily-discovery requires --workers 1 for controlled API usage")
-        if args.tavily_max_requests < 1:
-            parser.error("--tavily-max-requests must be positive")
+        if args.tavily_max_requests < 0:
+            parser.error("--tavily-max-requests must be zero (unlimited) or a positive cap")
         if not os.environ.get("TAVILY_API_KEY", "").strip():
             parser.error("TAVILY_API_KEY is missing")
 
@@ -151,17 +200,30 @@ def main() -> None:
                     note=f"Website module failed safely: {type(exc).__name__}",
                 )
 
+            # Use the official registry's company email domain before optional
+            # paid search. This improves default website recall without a
+            # third-party search API; exact homepage identity remains mandatory.
+            email_website, email_discovery, email_metrics = discover_registry_email_website(profile)
+            website_metrics["requests"] += email_metrics.get("requests", 0)
+            website_metrics["bytes"] += email_metrics.get("bytes", 0)
+            website_metrics["latencies_ms"].extend(email_metrics.get("latencies_ms", []))
+            if email_discovery:
+                profile["evidence"]["website_discovery"] = email_discovery
+            if email_website:
+                profile["evidence"]["website"] = email_website
+
         if (
             args.tavily_discovery
             and "website" in requested_modules
-            and not profile.get("website")
-            and tavily_usage["requests"] < args.tavily_max_requests
+            and not (((((profile.get("evidence") or {}).get("website") or {}).get("value") or {}).get("identity_assessment") or {}).get("publishable"))
+            and (args.tavily_max_requests == 0 or tavily_usage["requests"] < args.tavily_max_requests)
         ):
             tavily_usage["requests"] += 1
             try:
                 discovery = tavily_discover(
                     profile,
                     os.environ["TAVILY_API_KEY"],
+                    include_registry_email=False,
                 )
                 discovered_url = (
                     discovery.get("website_url")
@@ -184,20 +246,37 @@ def main() -> None:
                             "available",
                             "tavily_search_then_independent_crawl",
                             discovered_url,
-                            value={"verified_page_url": discovered_url},
-                            note="Search candidate independently verified against registry identity.",
+                            value={
+                                "verified_page_url": discovered_url,
+                                "query": discovery.get("query"),
+                                "search_results": discovery.get("search_results"),
+                                "candidate_audit": discovery.get("candidate_audit") or [],
+                                "attempts": discovery.get("attempts") or [],
+                                "crawl_metrics": discovery.get("crawl_metrics") or {},
+                            },
+                            note="Search candidate independently verified against registry identity; full bounded candidate audit retained.",
                         )
                         tavily_usage["verified"] += 1
-                if "website_discovery" not in profile["evidence"]:
+                if discovery.get("status") != "verified":
                     profile["evidence"]["website_discovery"] = evidence(
                         "website_discovery", "not_found",
                         "tavily_search_then_independent_crawl",
                         "https://api.tavily.com/search",
                         value={
+                            "query": discovery.get("query"),
                             "search_results": discovery.get("search_results"),
+                            "candidate_count": len(discovery.get("candidate_audit") or []),
+                            # Retain the prior summary key for downstream reports.
                             "candidate_attempts": len(discovery.get("attempts") or []),
+                            "crawl_candidate_count": sum(
+                                1 for item in (discovery.get("candidate_audit") or [])
+                                if item.get("crawl_candidate") or item.get("publishable_candidate")
+                            ),
+                            "candidate_audit": discovery.get("candidate_audit") or [],
+                            "attempts": discovery.get("attempts") or [],
+                            "crawl_metrics": discovery.get("crawl_metrics") or {},
                         },
-                        note="No candidate passed independent company website identity verification.",
+                        note="No candidate passed independent company website identity verification. All search candidates and rejection reasons are retained for review.",
                     )
             except Exception as exc:
                 tavily_usage["errors"] += 1
