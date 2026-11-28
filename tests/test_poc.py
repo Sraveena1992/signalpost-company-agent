@@ -142,6 +142,69 @@ class EvidenceTests(unittest.TestCase):
         self.assertNotEqual(record["status"], "not_applicable")
 
 
+class WebsiteDiscoveryRecallTests(unittest.TestCase):
+    def test_name_evidence_can_enter_bounded_crawl_without_becoming_publishable(self):
+        profile = {
+            "name": "Norsk Fiskeeksport AS",
+            "organisation_number": "923609016",
+            "municipality": "NOTODDEN",
+        }
+        result = {
+            "url": "https://nfe.example/",
+            "title": "Company homepage",
+            "snippet": "Norsk Fiskeeksport",
+            "rank": 1,
+        }
+        assessment = score_search_candidate(profile, result)
+        self.assertFalse(assessment["publishable_candidate"])
+        self.assertTrue(assessment["crawl_candidate"])
+        self.assertEqual(assessment["status"], "accepted_for_crawl")
+
+    def test_discover_keeps_all_search_results_and_crawls_only_eligible_candidates(self):
+        from scripts import run_tavily_discovery
+
+        profile = {
+            "name": "Norsk Fiskeeksport AS",
+            "organisation_number": "923609016",
+            "municipality": "NOTODDEN",
+        }
+        results = [
+            {
+                "url": "https://nfe.example/",
+                "title": "Company homepage",
+                "snippet": "Norsk Fiskeeksport",
+                "rank": 1,
+                "provider": "fixture",
+            },
+            {
+                "url": "https://unrelated.example/",
+                "title": "Unrelated service",
+                "snippet": "Nothing relevant here",
+                "rank": 2,
+                "provider": "fixture",
+            },
+        ]
+        website = {
+            "status": "available",
+            "source_url": "https://nfe.example/",
+            "value": {"title": "Company homepage"},
+        }
+        with patch.object(run_tavily_discovery, "search", return_value=results), \
+             patch.object(run_tavily_discovery, "fetch_website", return_value=(website, {"requests": 2, "bytes": 100, "latencies_ms": [1]})), \
+             patch.object(run_tavily_discovery, "apply_website_identity_gate", return_value={
+                 "website": website,
+                 "assessment": {"publishable": False, "reasons": ["insufficient exact-entity evidence"]},
+             }):
+            output = run_tavily_discovery.discover(profile, "test-key")
+
+        self.assertEqual(output["search_results"], 2)
+        self.assertEqual(len(output["candidate_audit"]), 2)
+        self.assertEqual(len(output["attempts"]), 1)
+        self.assertFalse(output["attempts"][0]["verified"])
+        self.assertFalse(output["candidate_audit"][0]["publishable_candidate"])
+        self.assertTrue(output["candidate_audit"][0]["crawl_candidate"])
+
+
 class ExternalFootprintTests(unittest.TestCase):
     def observation(self, **changes):
         base = {
