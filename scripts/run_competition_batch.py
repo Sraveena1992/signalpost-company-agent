@@ -217,6 +217,7 @@ def main() -> None:
                 discovery = tavily_discover(
                     profile,
                     os.environ["TAVILY_API_KEY"],
+                    include_registry_email=False,
                 )
                 discovered_url = (
                     discovery.get("website_url")
