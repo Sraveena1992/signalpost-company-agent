@@ -54,6 +54,10 @@ def score_search_candidate(profile: dict[str, Any], result: dict[str, Any]) -> d
     if not normalized:
         return {"status": "rejected", "score": 0.0, "publishable_candidate": False, "reasons": ["invalid HTTP(S) candidate URL"]}
     host = (urllib.parse.urlparse(normalized).hostname or "").casefold().removeprefix("www.")
+    path = urllib.parse.urlparse(normalized).path.casefold()
+    directory_path_markers = ("/selskap/", "/company/", "/companies/", "/bedrift/", "/orgnr/", "/organisation/")
+    if any(marker in path for marker in directory_path_markers):
+        return {"status": "rejected", "score": 0.0, "publishable_candidate": False, "url": normalized, "host": host, "reasons": ["company-directory path is not an official company homepage candidate"]}
     if any(host == blocked or host.endswith("." + blocked) for blocked in BLOCKED_DISCOVERY_HOSTS):
         return {"status": "rejected", "score": 0.0, "publishable_candidate": False, "url": normalized, "host": host, "reasons": ["directory, aggregator, or social host is not a company website candidate"]}
 
@@ -90,11 +94,11 @@ def score_search_candidate(profile: dict[str, Any], result: dict[str, Any]) -> d
         score += 0.1
         reasons.append("registry municipality appears in result snippet")
     score = min(score, 1.0)
-    # Search results are untrusted candidates, not publishable facts. Requiring
-    # the legal name in the hostname suppresses legitimate brand domains and
-    # short domains. Use strong exact-name/org-number evidence to decide whether
-    # a bounded crawl is worth attempting; the fetched homepage must still pass
-    # the independent identity gate before any website is published.
+    # Search results are untrusted candidates, not publishable facts. Strong
+    # name/org evidence may justify a bounded crawl on a brand domain, but the
+    # directory-path rejection above prevents company-listing pages from being
+    # treated as homepage candidates. The fetched homepage still needs the
+    # independent identity gate before any website is published.
     publishable_candidate = score >= 0.75 and (org_match or all_name_tokens_in_title)
     return {
         "status": "accepted_for_crawl" if publishable_candidate else "review" if score >= 0.6 else "rejected",
