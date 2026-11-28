@@ -33,17 +33,17 @@ def discover_registry_email_website(profile: dict) -> tuple[dict | None, dict | 
     candidate = registry_email_domain_candidate(profile)
     if not candidate:
         return None, None, metrics
+    registry_record = (
+        (profile.get("evidence") or {}).get("registry_live")
+        or (profile.get("evidence") or {}).get("registry")
+        or {}
+    )
+    registry_source_url = registry_record.get("source_url") or candidate["url"]
     try:
         website, metrics = fetch_website(candidate["url"])
         gated = apply_website_identity_gate(profile, website)
         assessment = gated.get("assessment") or {}
         verified = website.get("status") == "available" and assessment.get("publishable") is True
-        registry_record = (
-            (profile.get("evidence") or {}).get("registry_live")
-            or (profile.get("evidence") or {}).get("registry")
-            or {}
-        )
-        registry_source_url = registry_record.get("source_url") or candidate["url"]
         discovery = evidence(
             "website_discovery",
             "available" if verified else "not_found",
@@ -68,7 +68,7 @@ def discover_registry_email_website(profile: dict) -> tuple[dict | None, dict | 
             "website_discovery",
             "source_error",
             "official_registry_email_domain_then_independent_crawl",
-            candidate["url"],
+            registry_source_url,
             value={"candidate_url": candidate["url"], "candidate_type": "registry_email_domain"},
             note=f"Registry email-domain crawl failed safely: {type(exc).__name__}",
         )
