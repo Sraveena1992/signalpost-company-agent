@@ -92,6 +92,11 @@ def audit(profiles: list[dict[str, Any]], *, nav_profiles=None, google_news=None
                 "verified_observations": len(activity_items),
                 "signal_types": sorted({str(x.get("signal_type") or "") for x in activity_items if isinstance(x, dict)}),
             },
+            "social_posts": {
+                "status": "not_collected",
+                "verified_posts": 0,
+                "note": "The current pipeline audits linked social accounts; it does not fetch and verify individual social posts. Do not count company-site articles as social posts.",
+            },
             "synthesis": {
                 "present": bool(synthesis),
                 "decision_brief_present": bool(brief),
