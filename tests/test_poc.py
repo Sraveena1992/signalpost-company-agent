@@ -170,7 +170,7 @@ class WebsiteDiscoveryRecallTests(unittest.TestCase):
         }
         results = [
             {
-                "url": "https://nfe.example/",
+                "url": "https://nfe.example/news/article",
                 "title": "Company homepage",
                 "snippet": "Norsk Fiskeeksport",
                 "rank": 1,
@@ -190,13 +190,15 @@ class WebsiteDiscoveryRecallTests(unittest.TestCase):
             "value": {"title": "Company homepage"},
         }
         with patch.object(run_tavily_discovery, "search", return_value=results), \
-             patch.object(run_tavily_discovery, "fetch_website", return_value=(website, {"requests": 2, "bytes": 100, "latencies_ms": [1]})), \
+             patch.object(run_tavily_discovery, "fetch_website", return_value=(website, {"requests": 2, "bytes": 100, "latencies_ms": [1]})) as fetch_mock, \
              patch.object(run_tavily_discovery, "apply_website_identity_gate", return_value={
                  "website": website,
                  "assessment": {"publishable": False, "reasons": ["insufficient exact-entity evidence"]},
              }):
             output = run_tavily_discovery.discover(profile, "test-key")
 
+        self.assertEqual(fetch_mock.call_args.args[0], "https://nfe.example/")
+        self.assertEqual(output["candidate_audit"][0]["homepage_url"], "https://nfe.example/")
         self.assertEqual(output["search_results"], 2)
         self.assertEqual(len(output["candidate_audit"]), 2)
         self.assertEqual(len(output["attempts"]), 1)
