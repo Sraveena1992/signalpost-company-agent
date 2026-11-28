@@ -94,16 +94,20 @@ def score_search_candidate(profile: dict[str, Any], result: dict[str, Any]) -> d
         score += 0.1
         reasons.append("registry municipality appears in result snippet")
     score = min(score, 1.0)
-    # Search results are untrusted candidates, not publishable facts. Strong
-    # name/org evidence may justify a bounded crawl on a brand domain, but the
-    # directory-path rejection above prevents company-listing pages from being
-    # treated as homepage candidates. The fetched homepage still needs the
-    # independent identity gate before any website is published.
+    # Search results are untrusted candidates, never publishable company facts.
+    # Separate high-confidence search evidence from bounded crawl eligibility:
+    # the former is useful for ranking; the latter maximizes recall while the
+    # fetched homepage still has to pass the independent exact-entity identity gate.
     publishable_candidate = score >= 0.75 and (org_match or all_name_tokens_in_title)
+    crawl_candidate = bool(
+        score >= 0.25
+        and (org_match or all_name_tokens or name_in_host)
+    )
     return {
-        "status": "accepted_for_crawl" if publishable_candidate else "review" if score >= 0.6 else "rejected",
+        "status": "accepted_for_crawl" if crawl_candidate else "review" if score > 0 else "rejected",
         "score": score,
         "publishable_candidate": publishable_candidate,
+        "crawl_candidate": crawl_candidate,
         "url": normalized,
         "host": host,
         "rank": result.get("rank"),
