@@ -59,19 +59,22 @@ def search(profile, api_key):
 
 
 def discover(profile, api_key):
+    query = build_company_search_query(profile)
     results = search(profile, api_key)
-    candidates = [
+    candidate_audit = [
         score_search_candidate(profile, result)
         for result in results
     ]
 
+    # Keep the complete scored result set for evaluator/auditor visibility.
+    # Only non-directory, non-social HTTP(S) hosts with a minimum exact-name,
+    # hostname, or organisation-number signal enter the bounded crawl queue.
     candidates = [
-        item for item in candidates
-        if item.get("publishable_candidate")
+        item for item in candidate_audit
+        if item.get("crawl_candidate") or item.get("publishable_candidate")
     ]
-
     candidates.sort(
-        key=lambda item: -item.get("score", 0)
+        key=lambda item: (-item.get("score", 0), item.get("rank") or 10_000, item.get("url") or "")
     )
 
     attempts = []
@@ -106,14 +109,18 @@ def discover(profile, api_key):
                 "url": candidate["url"],
                 "verified": verified,
                 "requests": operations.get("requests", 0),
+                "identity_assessment": assessment,
             })
 
             if verified:
                 return {
                     "status": "verified",
+                    "query": query,
                     "website_url": website.get("source_url"),
                     "website_record": gated["website"],
                     "crawl_metrics": crawl_metrics,
+                    "search_results": len(results),
+                    "candidate_audit": candidate_audit,
                     "attempts": attempts,
                 }
 
@@ -122,13 +129,16 @@ def discover(profile, api_key):
                 "url": candidate["url"],
                 "verified": False,
                 "error": type(exc).__name__,
+                "error_detail": str(exc)[:240],
             })
 
     return {
         "status": "not_verified",
+        "query": query,
         "website_url": None,
         "attempts": attempts,
         "search_results": len(results),
+        "candidate_audit": candidate_audit,
         "crawl_metrics": crawl_metrics,
     }
 
