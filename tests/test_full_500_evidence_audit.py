@@ -44,3 +44,20 @@ def test_full_500_audit_separates_verified_facts_from_discovery_leads():
     assert summary["coverage"]["independent_news_discovery_leads_review_required"] == 1
     assert summary["recall"]["status"] == "NOT_MEASURED"
     assert summary["scorecard"]["official_builderr_score"] is None
+
+
+def test_full_500_audit_cli_imports_when_executed_as_script():
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parents[1] / "scripts" / "run_full_500_evidence_audit.py"
+    result = subprocess.run(
+        [sys.executable, str(script), "--help"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "--profiles" in result.stdout
+    assert "--output-dir" in result.stdout
