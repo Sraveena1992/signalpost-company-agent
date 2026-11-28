@@ -61,10 +61,19 @@ def search(profile, api_key):
 def discover(profile, api_key):
     query = build_company_search_query(profile)
     results = search(profile, api_key)
-    candidate_audit = [
-        score_search_candidate(profile, result)
-        for result in results
-    ]
+    candidate_audit = []
+    for result in results:
+        assessed = score_search_candidate(profile, result)
+        # Preserve the evidence needed to audit why a result was accepted,
+        # rejected, or sent to a bounded crawl. Snippets are length-limited.
+        assessed.update({
+            "title": str(result.get("title") or "")[:500],
+            "snippet": str(result.get("snippet") or "")[:1200],
+            "rank": result.get("rank"),
+            "provider": result.get("provider"),
+            "query": result.get("query") or query,
+        })
+        candidate_audit.append(assessed)
 
     # Keep the complete scored result set for evaluator/auditor visibility.
     # Only non-directory, non-social HTTP(S) hosts with a minimum exact-name,
