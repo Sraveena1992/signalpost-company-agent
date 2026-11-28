@@ -26,6 +26,41 @@ def build_company_search_query(profile: dict[str, Any]) -> str:
     return f'"{name}" {org}{location}'
 
 
+FREE_EMAIL_DOMAINS = {
+    "gmail.com", "googlemail.com", "yahoo.com", "yahoo.no", "hotmail.com",
+    "hotmail.no", "outlook.com", "outlook.no", "live.com", "icloud.com",
+    "me.com", "aol.com", "protonmail.com", "proton.me", "gmx.com", "mail.com",
+}
+
+
+def registry_email_domain_candidate(profile: dict[str, Any]) -> dict[str, Any] | None:
+    """Return a homepage lead from an official registry-listed company email.
+
+    This is a discovery lead only. The fetched homepage must still pass the
+    independent exact-entity identity gate before it can be published.
+    """
+    raw = str(profile.get("email") or profile.get("epostadresse") or "").strip()
+    match = re.fullmatch(r"[^@\\s]+@([A-Za-z0-9.-]+\\.[A-Za-z]{2,})", raw)
+    if not match:
+        return None
+    host = match.group(1).casefold().strip(".")
+    labels = host.split(".")
+    if (
+        host in FREE_EMAIL_DOMAINS
+        or any(not label or len(label) > 63 or label.startswith("-") or label.endswith("-") for label in labels)
+        or len(host) > 253
+    ):
+        return None
+    return {
+        "url": f"https://{host}/",
+        "title": "Official registry-listed company email domain",
+        "snippet": "Domain derived from the company's email address in the official registry; this is a crawl lead, not proof of website ownership.",
+        "rank": 0,
+        "provider": "official_registry_email_domain",
+        "query": "official registry email domain",
+    }
+
+
 def parse_brave_web_results(payload: dict[str, Any], *, query: str) -> list[dict[str, Any]]:
     results = (payload.get("web") or {}).get("results") or []
     parsed = []
