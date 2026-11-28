@@ -153,18 +153,24 @@ def apply_website_identity_gate(profile: dict[str, Any], website: dict[str, Any]
     value["discovered_social_links"] = original
     social_assessments = [assess_social_identity(profile, link) for link in original]
     value["social_link_assessments"] = social_assessments
-    # Require independent social account ownership evidence in addition to exact website identity and handle.
-    # Never treat footer/website-builder links as company-owned profiles.
+    # A social profile linked from the exact legal entity's independently
+    # verified company-controlled homepage is cross-domain ownership evidence,
+    # provided its handle also matches the registry legal name. This does not
+    # apply to parent/related sites or hosted website-builder domains.
     website_host = (urllib.parse.urlparse(value.get("final_url") or website.get("source_url") or "").hostname or "").lower()
     known_platform_hosts = (
         "squarespace.com", "wixsite.com", "wix.com", "webflow.io",
         "wordpress.com", "godaddysites.com", "myshopify.com",
     )
     hosted_by_platform = any(website_host == host or website_host.endswith("." + host) for host in known_platform_hosts)
+    for item in social_assessments:
+        item["ownership_verified"] = bool(
+            assessment["publishable"] and item["publishable"] and not hosted_by_platform
+        )
     value["social_links"] = [
         {"platform": item["platform"], "url": item["url"]}
         for item in social_assessments
-        if assessment["publishable"] and item["publishable"] and item.get("ownership_verified") is True and not hosted_by_platform
+        if item.get("ownership_verified") is True
     ]
     website["value"] = value
     return {
