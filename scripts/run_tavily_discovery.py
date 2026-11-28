@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from norway_company_agent.discovery import (
     build_company_search_query,
+    registry_email_domain_candidate,
     score_search_candidate,
 )
 from norway_company_agent.identity import apply_website_identity_gate
@@ -83,6 +84,26 @@ def discover(profile, api_key):
         })
         candidate_audit.append(assessed)
 
+    # An email domain copied from the official Brønnøysund record is a strong
+    # discovery lead, but never ownership proof. Crawl it first and publish
+    # only if the fetched homepage independently identifies the exact entity.
+    email_lead = registry_email_domain_candidate(profile)
+    if email_lead:
+        assessed = score_search_candidate(profile, email_lead)
+        assessed.update({
+            "candidate_type": "registry_email_domain",
+            "homepage_url": email_lead["url"],
+            "title": email_lead["title"],
+            "snippet": email_lead["snippet"],
+            "rank": 0,
+            "provider": email_lead["provider"],
+            "query": email_lead["query"],
+            "crawl_candidate": True,
+            "status": "accepted_for_crawl",
+            "reasons": ["domain derived from official registry-listed email; homepage identity verification is still mandatory"],
+        })
+        candidate_audit.append(assessed)
+
     # Keep the complete scored result set for evaluator/auditor visibility.
     # Only non-directory, non-social HTTP(S) hosts with a minimum exact-name,
     # hostname, or organisation-number signal enter the bounded crawl queue.
@@ -91,7 +112,12 @@ def discover(profile, api_key):
         if item.get("crawl_candidate") or item.get("publishable_candidate")
     ]
     candidates.sort(
-        key=lambda item: (-item.get("score", 0), item.get("rank") or 10_000, item.get("url") or "")
+        key=lambda item: (
+            0 if item.get("candidate_type") == "registry_email_domain" else 1,
+            -item.get("score", 0),
+            item.get("rank") if item.get("rank") is not None else 10_000,
+            item.get("url") or "",
+        )
     )
 
     attempts = []
