@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 
 from norway_company_agent.evidence import evidence  # noqa: E402
 from norway_company_agent.crawl_events import extract_page_event, merge_profile_events, missing_seed_error_events  # noqa: E402
-from norway_company_agent.discovery import build_company_search_query, choose_search_candidate, parse_brave_web_results, score_search_candidate  # noqa: E402
+from norway_company_agent.discovery import build_company_search_query, choose_search_candidate, parse_brave_web_results, registry_email_domain_candidate, score_search_candidate  # noqa: E402
 from norway_company_agent.official import _reserve_history_slot, accounting_obligation_assessment, normalize_entity, normalize_financial_history, normalize_financials, normalize_roles  # noqa: E402
 from norway_company_agent.operations import domain_request_summary, latency_summary, percentile  # noqa: E402
 from norway_company_agent.sampling import deterministic_extension_sample, deterministic_financial_filer_sample, deterministic_website_audit_sample, financial_filer_eligible, normalize_row, stratum  # noqa: E402
@@ -205,6 +205,41 @@ class WebsiteDiscoveryRecallTests(unittest.TestCase):
         self.assertFalse(output["attempts"][0]["verified"])
         self.assertFalse(output["candidate_audit"][0]["publishable_candidate"])
         self.assertTrue(output["candidate_audit"][0]["crawl_candidate"])
+
+
+    def test_registry_email_domain_is_a_crawl_lead_not_identity_proof(self):
+        candidate = registry_email_domain_candidate({"email": "post@fjordglod.no"})
+        self.assertEqual(candidate["url"], "https://fjordglod.no/")
+        self.assertEqual(candidate["provider"], "official_registry_email_domain")
+        self.assertIsNone(registry_email_domain_candidate({"email": "company@gmail.com"}))
+        self.assertIsNone(registry_email_domain_candidate({"email": "not-an-email"}))
+
+    def test_discover_tries_official_registry_email_domain_before_search_results(self):
+        from scripts import run_tavily_discovery
+
+        profile = {
+            "name": "FJELLGLØD HOLDING AS",
+            "organisation_number": "935095190",
+            "municipality": "OSLO",
+            "email": "post@fjordglod.no",
+        }
+        website = {
+            "status": "available",
+            "source_url": "https://fjordglod.no/",
+            "value": {"title": "Fjordglød"},
+        }
+        with patch.object(run_tavily_discovery, "search", return_value=[]), \
+             patch.object(run_tavily_discovery, "fetch_website", return_value=(website, {"requests": 2, "bytes": 100, "latencies_ms": [1]})) as fetch_mock, \
+             patch.object(run_tavily_discovery, "apply_website_identity_gate", return_value={
+                 "website": website,
+                 "assessment": {"publishable": False, "reasons": ["related or uncertain entity"]},
+             }):
+            output = run_tavily_discovery.discover(profile, "test-key")
+
+        self.assertEqual(fetch_mock.call_args.args[0], "https://fjordglod.no/")
+        self.assertEqual(output["candidate_audit"][0]["candidate_type"], "registry_email_domain")
+        self.assertFalse(output["candidate_audit"][0]["publishable_candidate"])
+        self.assertEqual(output["attempts"][0]["verified"], False)
 
 
 class ExternalFootprintTests(unittest.TestCase):
