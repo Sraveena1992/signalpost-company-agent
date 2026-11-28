@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -66,7 +67,14 @@ def discover(profile, api_key):
         assessed = score_search_candidate(profile, result)
         # Preserve the evidence needed to audit why a result was accepted,
         # rejected, or sent to a bounded crawl. Snippets are length-limited.
+        parsed = urllib.parse.urlparse(assessed.get("url") or "")
+        homepage_url = (
+            urllib.parse.urlunparse((parsed.scheme, parsed.netloc, "/", "", "", ""))
+            if parsed.scheme in {"http", "https"} and parsed.netloc
+            else None
+        )
         assessed.update({
+            "homepage_url": homepage_url,
             "title": str(result.get("title") or "")[:500],
             "snippet": str(result.get("snippet") or "")[:1200],
             "rank": result.get("rank"),
@@ -95,8 +103,9 @@ def discover(profile, api_key):
 
     for candidate in candidates[:5]:
         try:
+            crawl_url = candidate.get("homepage_url") or candidate["url"]
             website, operations = fetch_website(
-                candidate["url"],
+                crawl_url,
                 timeout=15,
             )
             crawl_metrics["requests"] += operations.get("requests", 0)
@@ -116,6 +125,7 @@ def discover(profile, api_key):
 
             attempts.append({
                 "url": candidate["url"],
+                "crawl_url": crawl_url,
                 "verified": verified,
                 "requests": operations.get("requests", 0),
                 "identity_assessment": assessment,
