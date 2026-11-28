@@ -184,8 +184,15 @@ def main() -> None:
                             "available",
                             "tavily_search_then_independent_crawl",
                             discovered_url,
-                            value={"verified_page_url": discovered_url},
-                            note="Search candidate independently verified against registry identity.",
+                            value={
+                                "verified_page_url": discovered_url,
+                                "query": discovery.get("query"),
+                                "search_results": discovery.get("search_results"),
+                                "candidate_audit": discovery.get("candidate_audit") or [],
+                                "attempts": discovery.get("attempts") or [],
+                                "crawl_metrics": discovery.get("crawl_metrics") or {},
+                            },
+                            note="Search candidate independently verified against registry identity; full bounded candidate audit retained.",
                         )
                         tavily_usage["verified"] += 1
                 if "website_discovery" not in profile["evidence"]:
@@ -194,10 +201,18 @@ def main() -> None:
                         "tavily_search_then_independent_crawl",
                         "https://api.tavily.com/search",
                         value={
+                            "query": discovery.get("query"),
                             "search_results": discovery.get("search_results"),
-                            "candidate_attempts": len(discovery.get("attempts") or []),
+                            "candidate_count": len(discovery.get("candidate_audit") or []),
+                            "crawl_candidate_count": sum(
+                                1 for item in (discovery.get("candidate_audit") or [])
+                                if item.get("crawl_candidate") or item.get("publishable_candidate")
+                            ),
+                            "candidate_audit": discovery.get("candidate_audit") or [],
+                            "attempts": discovery.get("attempts") or [],
+                            "crawl_metrics": discovery.get("crawl_metrics") or {},
                         },
-                        note="No candidate passed independent company website identity verification.",
+                        note="All search candidates and rejection reasons retained; no fetched candidate passed independent company website identity verification.",
                     )
             except Exception as exc:
                 tavily_usage["errors"] += 1
