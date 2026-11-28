@@ -204,6 +204,8 @@ def main() -> None:
                             "query": discovery.get("query"),
                             "search_results": discovery.get("search_results"),
                             "candidate_count": len(discovery.get("candidate_audit") or []),
+                            # Retain the prior summary key for downstream reports.
+                            "candidate_attempts": len(discovery.get("attempts") or []),
                             "crawl_candidate_count": sum(
                                 1 for item in (discovery.get("candidate_audit") or [])
                                 if item.get("crawl_candidate") or item.get("publishable_candidate")
