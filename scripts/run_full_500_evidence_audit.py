@@ -12,8 +12,14 @@ import json
 from pathlib import Path
 from typing import Any
 
-from scripts.extract_company_site_jobs import observations as site_job_observations
-from scripts.extract_company_site_news import observations as site_news_observations
+# Support both direct script execution (python scripts/file.py) and package
+# execution/import (python -m scripts.file or tests importing scripts.file).
+try:
+    from extract_company_site_jobs import observations as site_job_observations
+    from extract_company_site_news import observations as site_news_observations
+except ModuleNotFoundError:
+    from scripts.extract_company_site_jobs import observations as site_job_observations
+    from scripts.extract_company_site_news import observations as site_news_observations
 
 
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
