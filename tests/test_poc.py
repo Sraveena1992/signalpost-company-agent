@@ -1317,7 +1317,12 @@ class DiscoveryTests(unittest.TestCase):
 
     def test_directory_and_social_results_are_not_company_site_candidates(self):
         profile = {"organisation_number": "923609016", "name": "Example Norge AS", "municipality": "OSLO"}
-        for url in ("https://proff.no/selskap/example", "https://linkedin.com/company/example"):
+        for url in (
+            "https://proff.no/selskap/example",
+            "https://linkedin.com/company/example",
+            "https://virksomhet.brreg.no/oppslag/enheter/923609016",
+            "https://kredittverdi.no/foretak/923609016_example_as",
+        ):
             with self.subTest(url=url):
                 self.assertEqual(score_search_candidate(profile, {"url": url, "title": "Example Norge AS"})["status"], "rejected")
 
