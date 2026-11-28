@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from norway_company_agent.batch import attach_synthesis, profile_complete_for_modules, profiles_from_bulk, read_organisation_inputs, terminal_envelope, validate_envelopes  # noqa: E402
 from norway_company_agent.evidence import evidence, utc_now  # noqa: E402
+from norway_company_agent.discovery import registry_email_domain_candidate  # noqa: E402
 from norway_company_agent.identity import apply_website_identity_gate  # noqa: E402
 from norway_company_agent.official import accounting_obligation_assessment, fetch_official_modules  # noqa: E402
 from norway_company_agent.website import fetch_website  # noqa: E402
@@ -24,6 +25,48 @@ from scripts.extract_company_site_news import observations as site_news_observat
 from scripts.extract_company_site_jobs import observations as site_jobs_observations  # noqa: E402
 from scripts.run_tavily_discovery import discover as tavily_discover  # noqa: E402
 from scripts.run_nav_feed_500 import enrich as nav_enrich, fetch_json as nav_fetch_json  # noqa: E402
+
+
+def discover_registry_email_website(profile: dict) -> tuple[dict | None, dict | None, dict]:
+    """Try an official-registry email domain as a no-paid-search website lead."""
+    metrics = {"requests": 0, "bytes": 0, "latencies_ms": []}
+    candidate = registry_email_domain_candidate(profile)
+    if not candidate:
+        return None, None, metrics
+    try:
+        website, metrics = fetch_website(candidate["url"])
+        gated = apply_website_identity_gate(profile, website)
+        assessment = gated.get("assessment") or {}
+        verified = website.get("status") == "available" and assessment.get("publishable") is True
+        discovery = evidence(
+            "website_discovery",
+            "available" if verified else "not_found",
+            "official_registry_email_domain_then_independent_crawl",
+            candidate["url"],
+            value={
+                "candidate_url": candidate["url"],
+                "candidate_type": "registry_email_domain",
+                "website_status": website.get("status"),
+                "identity_assessment": assessment,
+                "crawl_metrics": metrics,
+            },
+            note=(
+                "Official registry email domain independently verified as the exact company's website."
+                if verified
+                else "Official registry email domain was tried as a discovery lead but did not pass exact-entity website verification."
+            ),
+        )
+        return (gated["website"] if verified else None), discovery, metrics
+    except Exception as exc:
+        discovery = evidence(
+            "website_discovery",
+            "source_error",
+            "official_registry_email_domain_then_independent_crawl",
+            candidate["url"],
+            value={"candidate_url": candidate["url"], "candidate_type": "registry_email_domain"},
+            note=f"Registry email-domain crawl failed safely: {type(exc).__name__}",
+        )
+        return None, discovery, metrics
 
 
 def write_jsonl(path: Path, rows: list[dict]) -> None:
@@ -151,6 +194,18 @@ def main() -> None:
                     note=f"Website module failed safely: {type(exc).__name__}",
                 )
 
+            # Use the official registry's company email domain before optional
+            # paid search. This improves default website recall without a
+            # third-party search API; exact homepage identity remains mandatory.
+            email_website, email_discovery, email_metrics = discover_registry_email_website(profile)
+            website_metrics["requests"] += email_metrics.get("requests", 0)
+            website_metrics["bytes"] += email_metrics.get("bytes", 0)
+            website_metrics["latencies_ms"].extend(email_metrics.get("latencies_ms", []))
+            if email_discovery:
+                profile["evidence"]["website_discovery"] = email_discovery
+            if email_website:
+                profile["evidence"]["website"] = email_website
+
         if (
             args.tavily_discovery
             and "website" in requested_modules
@@ -195,7 +250,7 @@ def main() -> None:
                             note="Search candidate independently verified against registry identity; full bounded candidate audit retained.",
                         )
                         tavily_usage["verified"] += 1
-                if "website_discovery" not in profile["evidence"]:
+                if discovery.get("status") != "verified":
                     profile["evidence"]["website_discovery"] = evidence(
                         "website_discovery", "not_found",
                         "tavily_search_then_independent_crawl",
