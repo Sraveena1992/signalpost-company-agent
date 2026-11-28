@@ -214,7 +214,7 @@ def main() -> None:
                             "attempts": discovery.get("attempts") or [],
                             "crawl_metrics": discovery.get("crawl_metrics") or {},
                         },
-                        note="All search candidates and rejection reasons retained; no fetched candidate passed independent company website identity verification.",
+                        note="No candidate passed independent company website identity verification. All search candidates and rejection reasons are retained for review.",
                     )
             except Exception as exc:
                 tavily_usage["errors"] += 1
