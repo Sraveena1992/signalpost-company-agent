@@ -142,6 +142,55 @@ class EvidenceTests(unittest.TestCase):
         self.assertNotEqual(record["status"], "not_applicable")
 
 
+class RegistryEmailWebsiteTests(unittest.TestCase):
+    def test_default_batch_can_verify_registry_email_domain_without_tavily(self):
+        from scripts import run_competition_batch
+
+        profile = {
+            "name": "FJELLGLØD HOLDING AS",
+            "organisation_number": "935095190",
+            "email": "post@fjordglod.no",
+        }
+        website = {
+            "status": "available",
+            "source_url": "https://fjordglod.no/",
+            "value": {"title": "FJELLGLØD HOLDING AS"},
+        }
+        with patch.object(run_competition_batch, "fetch_website", return_value=(
+            website, {"requests": 2, "bytes": 120, "latencies_ms": [4]}
+        )) as fetch_mock, patch.object(run_competition_batch, "apply_website_identity_gate", return_value={
+            "website": website,
+            "assessment": {"publishable": True, "score": 0.95, "reasons": ["exact legal name"]},
+        }):
+            verified, discovery, metrics = run_competition_batch.discover_registry_email_website(profile)
+
+        fetch_mock.assert_called_once_with("https://fjordglod.no/")
+        self.assertEqual(verified, website)
+        self.assertEqual(discovery["status"], "available")
+        self.assertEqual(discovery["value"]["candidate_type"], "registry_email_domain")
+        self.assertEqual(metrics["requests"], 2)
+
+    def test_registry_email_domain_lead_is_not_published_when_identity_gate_fails(self):
+        from scripts import run_competition_batch
+
+        profile = {
+            "name": "FJELLGLØD HOLDING AS",
+            "organisation_number": "935095190",
+            "email": "post@fjordglod.no",
+        }
+        website = {"status": "available", "source_url": "https://fjordglod.no/", "value": {"title": "Unrelated parent"}}
+        with patch.object(run_competition_batch, "fetch_website", return_value=(website, {"requests": 2, "bytes": 120, "latencies_ms": [4]})), \
+             patch.object(run_competition_batch, "apply_website_identity_gate", return_value={
+                 "website": website,
+                 "assessment": {"publishable": False, "score": 0.3, "reasons": ["related entity"]},
+             }):
+            verified, discovery, _ = run_competition_batch.discover_registry_email_website(profile)
+
+        self.assertIsNone(verified)
+        self.assertEqual(discovery["status"], "not_found")
+        self.assertIn("did not pass exact-entity", discovery["note"])
+
+
 class WebsiteDiscoveryRecallTests(unittest.TestCase):
     def test_name_evidence_can_enter_bounded_crawl_without_becoming_publishable(self):
         profile = {
