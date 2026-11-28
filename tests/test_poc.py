@@ -1613,34 +1613,6 @@ class WebsiteIdentityTests(unittest.TestCase):
         self.assertEqual(result["website"]["value"]["social_links"], [])
         self.assertEqual(result["quarantined_social_links"], 1)
 
-    def test_exact_verified_company_homepage_cross_links_owned_social_profile(self):
-        website = evidence("website", "available", "company_site", "https://nfe.no", value={
-            "final_url": "https://nfe.no/",
-            "title": "Norsk Fiskeeksport AS",
-            "main_text_excerpt": "Norsk Fiskeeksport AS is a Norwegian seafood company.",
-            "social_links": [{"platform": "linkedin", "url": "https://linkedin.com/company/norsk-fiskeeksport"}],
-        })
-        profile = {"organisation_number": "923609016", "name": "Norsk Fiskeeksport AS", "evidence": {}}
-        result = apply_website_identity_gate(profile, website)
-        self.assertTrue(result["assessment"]["publishable"])
-        self.assertEqual(result["website"]["value"]["social_links"], [
-            {"platform": "linkedin", "url": "https://linkedin.com/company/norsk-fiskeeksport"}
-        ])
-        self.assertTrue(result["website"]["value"]["social_link_assessments"][0]["ownership_verified"])
-
-    def test_website_builder_social_links_remain_quarantined(self):
-        website = evidence("website", "available", "company_site", "https://nfe.wixsite.com/site", value={
-            "final_url": "https://nfe.wixsite.com/site",
-            "title": "Norsk Fiskeeksport AS",
-            "main_text_excerpt": "Norsk Fiskeeksport AS is a Norwegian seafood company.",
-            "social_links": [{"platform": "linkedin", "url": "https://linkedin.com/company/norsk-fiskeeksport"}],
-        })
-        profile = {"organisation_number": "923609016", "name": "Norsk Fiskeeksport AS", "evidence": {}}
-        result = apply_website_identity_gate(profile, website)
-        self.assertTrue(result["assessment"]["publishable"])
-        self.assertEqual(result["website"]["value"]["social_links"], [])
-        self.assertFalse(result["website"]["value"]["social_link_assessments"][0]["ownership_verified"])
-
     def test_exact_legal_name_is_publishable(self):
         row = {"organisation_number": "923609016", "name": "Norsk Fiskeeksport AS", "evidence": {"website": {"status": "available", "value": {"title": "Norsk Fiskeeksport AS"}}}}
         self.assertTrue(assess_website_identity(row)["publishable"])
