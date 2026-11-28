@@ -40,7 +40,7 @@ def registry_email_domain_candidate(profile: dict[str, Any]) -> dict[str, Any] |
     independent exact-entity identity gate before it can be published.
     """
     raw = str(profile.get("email") or profile.get("epostadresse") or "").strip()
-    match = re.fullmatch(r"[^@\\s]+@([A-Za-z0-9.-]+\\.[A-Za-z]{2,})", raw)
+    match = re.fullmatch(r"[^@\s]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})", raw)
     if not match:
         return None
     host = match.group(1).casefold().strip(".")
