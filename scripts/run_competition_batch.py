@@ -47,7 +47,7 @@ def main() -> None:
     parser.add_argument("--expected-count", type=int, help="Optional exact input count; default is the batch's actual count")
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--tavily-discovery", action="store_true", help="Enable optional Tavily website discovery")
-    parser.add_argument("--tavily-max-requests", type=int, default=1, help="Maximum Tavily searches per run")
+    parser.add_argument("--tavily-max-requests", type=int, default=0, help="Optional global Tavily search cap; 0 means search each eligible company when --tavily-discovery is enabled")
     parser.add_argument("--checkpoint-every", type=int, default=25)
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--nav-feed", action="store_true", help="Optional authorized NAV feed matching by exact employer org number")
@@ -98,8 +98,8 @@ def main() -> None:
     if args.tavily_discovery:
         if args.workers != 1:
             parser.error("--tavily-discovery requires --workers 1 for controlled API usage")
-        if args.tavily_max_requests < 1:
-            parser.error("--tavily-max-requests must be positive")
+        if args.tavily_max_requests < 0:
+            parser.error("--tavily-max-requests must be zero (unlimited) or a positive cap")
         if not os.environ.get("TAVILY_API_KEY", "").strip():
             parser.error("TAVILY_API_KEY is missing")
 
@@ -154,8 +154,8 @@ def main() -> None:
         if (
             args.tavily_discovery
             and "website" in requested_modules
-            and not profile.get("website")
-            and tavily_usage["requests"] < args.tavily_max_requests
+            and not ((profile.get("evidence") or {}).get("website") or {}).get("value", {}).get("identity_assessment", {}).get("publishable")
+            and (args.tavily_max_requests == 0 or tavily_usage["requests"] < args.tavily_max_requests)
         ):
             tavily_usage["requests"] += 1
             try:
