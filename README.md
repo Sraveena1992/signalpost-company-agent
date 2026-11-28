@@ -12,6 +12,22 @@
 
 > Signalpost is designed to identify Norwegian companies, collect evidence from permitted sources, preserve source provenance, and produce structured outputs that can be checked and rerun.
 
+### Full 500-company evidence audit
+
+Run the read-only audit against an exact 500-profile JSONL batch:
+
+```bash
+uv run python scripts/run_full_500_evidence_audit.py \
+  --profiles artifacts/full-500/profiles-500.jsonl \
+  --output-dir out/full-500-evidence-audit
+```
+
+Optional enrichment inputs are kept separate and never overwrite the archived profiles:
+- `--nav-profiles` accepts the output of the exact-employer-org-number NAV feed pass.
+- `--google-news` accepts Google News RSS discovery output. These records remain `review_required` leads and are not treated as verified articles.
+
+The report separates verified company-owned websites, social-account ownership, dated company-site news, exact-employer active vacancies, synthesis coverage and explicit gaps. It does not invent a recall score: recall needs an independently assembled expected-facts reference for the same 500 entities. Individual social posts are a separate stream and are currently marked not collected. Browser-based UX scoring still requires human task testing.
+
 ## ✨ SIGNALPOST Web Experience — Built with JBOX
 
 > **Know the company. Verify the evidence.** Discover Norwegian companies, compare registry facts side by side, and follow the original sources.
