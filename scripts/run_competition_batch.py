@@ -154,7 +154,7 @@ def main() -> None:
         if (
             args.tavily_discovery
             and "website" in requested_modules
-            and not ((profile.get("evidence") or {}).get("website") or {}).get("value", {}).get("identity_assessment", {}).get("publishable")
+            and not (((((profile.get("evidence") or {}).get("website") or {}).get("value") or {}).get("identity_assessment") or {}).get("publishable"))
             and (args.tavily_max_requests == 0 or tavily_usage["requests"] < args.tavily_max_requests)
         ):
             tavily_usage["requests"] += 1
